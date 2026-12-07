@@ -391,7 +391,7 @@
           </div>
 
           <div class="pt-4 border-t border-white/5">
-            <button type="submit" class="w-full btn-primary-glass text-white font-bold text-sm py-3 rounded-xl flex items-center justify-center gap-2">
+            <button type="submit" id="submitStudentBtn" class="w-full btn-primary-glass text-white font-bold text-sm py-3 rounded-xl flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
               <i data-lucide="check" class="w-4 h-4"></i>
               Register Student & Train Model
             </button>
@@ -417,6 +417,10 @@
 
     // Fetch dynamic academic options & initialize Guided Camera on load
     async function initAddStudent() {
+      const studentFormEl = document.getElementById('studentForm');
+      if (!studentFormEl || studentFormEl.dataset.initialized === '1') return;
+      studentFormEl.dataset.initialized = '1';
+
       // 1. Fetch Academic Options
       try {
         const res = await fetch('/api/academic_options');
@@ -631,11 +635,6 @@
     } else {
       initAddStudent();
     }
-    document.addEventListener('pwa:pagechange', (e) => {
-      if (e.detail && e.detail.path === '/add_student') {
-        initAddStudent();
-      }
-    });
 
     function populateFormFromOCR(parsed) {
       if (parsed.name) {
@@ -714,6 +713,10 @@
       const file = event.target.files && event.target.files[0];
       if (file) {
         window.__selectedUploadedFile = file;
+        window.__capturedStudentBlob = null;
+        window.__capturedStudentDataUrl = null;
+        const b64Inp = document.getElementById('photoBase64Input');
+        if (b64Inp) b64Inp.value = '';
         const reader = new FileReader();
         reader.onload = () => {
           preview.src = reader.result;
@@ -731,6 +734,9 @@
     document.getElementById("studentForm").addEventListener("submit", async function(e) {
       e.preventDefault();
       const form = e.target;
+      const submitBtn = document.getElementById("submitStudentBtn");
+      if (submitBtn && submitBtn.disabled) return;
+
       const formData = new FormData(form);
 
       let photoFile = formData.get('photo');
@@ -752,18 +758,40 @@
         return;
       }
 
+      const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> Registering & Encoding Face...';
+        if (window.lucide) lucide.createIcons();
+      }
+
       try {
         const response = await fetch("/submit_student", {
           method: "POST",
-          headers: { "X-Requested-With": "XMLHttpRequest" },
+          headers: {
+            "X-Requested-With": "XMLHttpRequest",
+            "Accept": "application/json"
+          },
           body: formData
         });
 
+        const rawText = await response.text();
         let data = null;
         try {
-          data = await response.json();
+          data = rawText ? JSON.parse(rawText) : null;
         } catch (err) {
           data = null;
+        }
+
+        if (response.status === 401 && data && data.redirect) {
+          showMessage(data.error || "Session expired. Redirecting to login...", false);
+          setTimeout(() => { window.location.href = data.redirect; }, 800);
+          return;
+        }
+
+        if (response.status === 413) {
+          showMessage("Photo file is too large (max 25 MB). Please choose a smaller image.", false);
+          return;
         }
 
         if (data && typeof data.success === 'boolean') {
@@ -778,18 +806,30 @@
             document.getElementById('imagePreview').classList.add('hidden');
             document.getElementById('imagePreview').src = '';
             document.getElementById('previewText').classList.remove('hidden');
+            const guidedCamSection = document.getElementById('guidedCamSection');
             if (guidedCam) {
-              guidedCam.resetToLiveStream();
+              if (guidedCamSection && !guidedCamSection.classList.contains('hidden')) {
+                guidedCam.resetToLiveStream();
+              } else {
+                guidedCam.isCaptured = false;
+                if (guidedCam.capturedPreview) guidedCam.capturedPreview.classList.add('hidden');
+                if (guidedCam.cameraContainer) guidedCam.cameraContainer.classList.remove('hidden');
+              }
             }
           }
         } else {
-          const text = await response.text();
-          const isSuccess = response.ok && !text.toLowerCase().includes("duplicate") && !text.toLowerCase().includes("error");
-          showMessage(isSuccess ? "Student profile successfully created and model updated!" : "Registration failed. Please check form details.", isSuccess);
+          const isSuccess = response.ok && !rawText.toLowerCase().includes("duplicate") && !rawText.toLowerCase().includes("error");
+          showMessage(isSuccess ? "Student profile successfully created and model updated!" : `Registration failed (HTTP ${response.status}). Please check form details.`, isSuccess);
         }
       } catch (err) {
         console.error("Submission error:", err);
         showMessage("Network error while submitting registration form.", false);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = origBtnHtml;
+          if (window.lucide) lucide.createIcons();
+        }
       }
     });
 
@@ -805,6 +845,7 @@
         box.classList.remove("bg-emerald-500/10", "text-emerald-400", "border-emerald-500/20");
       }
       box.classList.remove("hidden");
+      box.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   </script>
   <script src="{{ url_for('static', filename='js/offline-detector.js') }}"></script>

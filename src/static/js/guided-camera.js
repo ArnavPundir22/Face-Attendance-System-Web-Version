@@ -513,6 +513,11 @@
 
     capturePhoto(sourceTag = 'Guided Capture') {
       if (this.isCaptured) return;
+      if (!this.stream || !this.video || !this.video.videoWidth || !this.video.videoHeight) {
+        this.isCapturing = false;
+        this.updateStatus('warning', 'Camera not ready — allow camera or use Upload File', 'alert-triangle');
+        return;
+      }
       this.isCaptured = true;
 
       // 1. Play Camera Shutter Flash Animation

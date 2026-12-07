@@ -70,11 +70,31 @@ def extract_faces(image):
     """
     Thread-safe face detection and feature extraction using InsightFace.
     Serializes ONNX Runtime inference to prevent OpenMP CPU starvation.
+    Falls back to smaller SCRFD detection scales (640, 320) when default
+    high-res detection misses close-up or portrait faces.
     """
     if image is None:
         return []
     with _inference_lock:
-        return model.get(image)
+        faces = model.get(image)
+        if faces:
+            return faces
+
+        det_model = getattr(model, "det_model", None)
+        orig_size = getattr(det_model, "input_size", None)
+        if not orig_size:
+            return faces
+
+        try:
+            for fallback_size in ((640, 640), (320, 320)):
+                if fallback_size[0] < orig_size[0]:
+                    det_model.input_size = fallback_size
+                    faces = model.get(image)
+                    if faces:
+                        return faces
+        finally:
+            det_model.input_size = orig_size
+        return faces
 
 
 get_faces_threadsafe = extract_faces

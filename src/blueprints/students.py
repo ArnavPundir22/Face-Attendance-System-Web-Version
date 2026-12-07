@@ -8,6 +8,7 @@ Routes:
 """
 
 import base64
+import logging
 import os
 import cv2
 import numpy as np
@@ -24,6 +25,8 @@ from src.utils.face_cache import (
     is_cache_populated
 )
 from src.utils.logger import log_audit
+
+logger = logging.getLogger(__name__)
 
 students_bp = Blueprint('students', __name__)
 
@@ -153,6 +156,15 @@ def submit_student():
     os.makedirs(config.KNOWN_FACES_DIR, exist_ok=True)
     filepath = os.path.join(config.KNOWN_FACES_DIR, filename)
 
+    def _cleanup_and_fail(message: str, http_code: int = 400):
+        logger.warning("Student registration failed for %s (%s): %s", student_id, http_code, message)
+        if os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except OSError:
+                pass
+        return _respond('error', message, http_code)
+
     if has_photo_file:
         photo.save(filepath)
     elif photo_base64:
@@ -162,23 +174,23 @@ def submit_student():
             with open(filepath, 'wb') as f:
                 f.write(img_bytes)
         except Exception as e:
-            return _respond('error', f'Failed to decode camera photo: {e}', 400)
+            return _cleanup_and_fail(f'Failed to decode camera photo: {e}', 400)
 
     # Encode the new face first
     image = cv2.imread(filepath)
     if image is None:
-        return _respond('error', 'Saved photo image could not be read.', 400)
+        return _cleanup_and_fail('Saved photo image could not be read.', 400)
 
     faces = extract_faces(image)
     if not faces:
-        return _respond('error', 'No face detected in uploaded photo. Please ensure clear lighting and position face towards camera.', 400)
+        return _cleanup_and_fail('No face detected in uploaded photo. Please ensure clear lighting and position face towards camera.', 400)
 
     face = faces[0]
     new_emb = np.array(face.embedding, dtype=np.float32)
     normalized_emb = normalize_embedding(new_emb)
     
     if normalized_emb is None:
-        return _respond('error', 'Generated face embedding is invalid or corrupted.', 400)
+        return _cleanup_and_fail('Generated face embedding is invalid or corrupted.', 400)
 
     # Persist student record and embedding in Supabase
     try:
@@ -230,7 +242,7 @@ def submit_student():
             cache_kwargs['gmail'] = gmail
         add_student_to_cache(**cache_kwargs)
     except Exception as e:
-        return _respond('error', f'Database insertion error: {e}', 500)
+        return _cleanup_and_fail(f'Database insertion error: {e}', 500)
 
     log_audit(
         action="STUDENT_ENROLLED",
