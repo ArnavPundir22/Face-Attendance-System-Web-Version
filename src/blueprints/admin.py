@@ -3,7 +3,7 @@ Admin Blueprint.
 
 Routes:
   GET        /admin                          — dashboard
-  GET        /admin/stats                    — JSON: 7-day trend + today stats
+  GET        /admin/stats                    — JSON: 7-day trend
   GET        /admin/students                 — student list
   GET/POST   /admin/student/edit/<id>        — edit student
   POST       /admin/student/delete/<id>      — delete student
@@ -48,27 +48,18 @@ def admin_dashboard():
 
     try:
         total_students = supabase.table('students').select('id', head=True, count='exact').execute().count or 0
-        total_attendance = supabase.table('attendance').select('att_id', head=True, count='exact').execute().count or 0
         
         # We can't efficiently count auth.users from client without admin API, so we fetch all
         users_resp = supabase.auth.admin.list_users()
         total_users = len(users_resp) if isinstance(users_resp, list) else len(getattr(users_resp, 'users', []))
-        
-        today_date = datetime.now().strftime("%Y-%m-%d")
-        
-        # Count attendance where timestamp starts with today's date
-        today_att_resp = supabase.table('attendance').select('att_id', head=True, count='exact').ilike('timestamp', f'{today_date}%').execute()
-        today_att = today_att_resp.count or 0
     except Exception as e:
         logger.error("Dashboard error: %s", e)
-        total_students, total_attendance, total_users, today_att = 0, 0, 0, 0
+        total_students, total_users = 0, 0
 
     return render_template(
         'admin_dashboard.html',
         total_students=total_students,
-        total_attendance=total_attendance,
         total_users=total_users,
-        today_attendance=today_att,
     )
 
 
@@ -85,20 +76,11 @@ def admin_stats():
             cnt_resp = supabase.table('attendance').select('att_id', head=True, count='exact').ilike('timestamp', f'{day}%').execute()
             cnt = cnt_resp.count or 0
             trend.append({'date': day, 'count': cnt})
-
-        today = datetime.now().strftime("%Y-%m-%d")
-        present_resp = supabase.table('attendance').select('att_id', head=True, count='exact').ilike('timestamp', f'{today}%').ilike('status', '%Present%').execute()
-        present = present_resp.count or 0
-        
-        total_today_resp = supabase.table('attendance').select('att_id', head=True, count='exact').ilike('timestamp', f'{today}%').execute()
-        total_today = total_today_resp.count or 0
         
     except Exception as e:
         logger.error("Stats error: %s", e)
-        present = 0
-        total_today = 0
 
-    return jsonify({'trend': trend, 'present': present, 'absent': max(total_today - present, 0)})
+    return jsonify({'trend': trend})
 
 
 @admin_bp.route('/students')
